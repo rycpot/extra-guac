@@ -11,6 +11,8 @@
 // Kept in storage.session, so it outlives the background worker going to sleep:
 // "focusLeft:<tabId>", "focusLoad:<tabId>" and "focusSeen" (each window's active tab and
 // the focused window).
+// With settings.focus.forget on, entries that are switched off or have expired are removed
+// from the settings: after any settings change, at start and on each tab or window switch.
 
 const focusLeftKey = (tabId) => `focusLeft:${tabId}`;
 const focusLoadKey = (tabId) => `focusLoad:${tabId}`;
@@ -18,8 +20,22 @@ const focusLoadKey = (tabId) => `focusLoad:${tabId}`;
 async function focusEntryFor(url) {
   const { focus } = await TT.getSettings();
   const now = Date.now();
-  return focus.entries.find((e) => TT.focusState(e, now) === "on" && TT.focusMatches(e.pattern, url));
+  const entry = focus.entries.find((e) => TT.focusState(e, now) === "on" && TT.focusMatches(e.pattern, url));
+  return entry && { entry, ms: TT.focusThresholdMs(entry, focus) };
 }
+
+// Forget: drops the entries that aren't on, in turn with other settings changes.
+function focusForget() {
+  return TT.settingsTask(async () => {
+    const tt = await TT.getSettings();
+    if (!tt.focus.forget) return;
+    const now = Date.now();
+    const kept = tt.focus.entries.filter((e) => TT.focusState(e, now) === "on");
+    if (kept.length < tt.focus.entries.length) await chrome.storage.local.set({ tt: { ...tt, focus: { ...tt.focus, entries: kept } } });
+  }).catch(() => {});
+}
+focusForget();
+chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && c.tt?.newValue?.focus?.forget) focusForget(); });
 
 // Events one at a time, in order (leaving one tab and arriving at another are two events,
 // and switching to a tab in another window reports both the tab and the window).
@@ -35,12 +51,13 @@ async function focusArrive(tabId) {
   if (now - (focusRecent.get(tabId) || 0) < 2000) return; // the same arrival reported twice
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab?.active || tab.discarded || tab.status === "loading" || !/^https?:/i.test(tab.url || "")) return;
-  const entry = await focusEntryFor(tab.url);
-  if (!entry) return;
+  const found = await focusEntryFor(tab.url);
+  if (!found) return;
+  const { entry, ms } = found;
   const keys = [focusLeftKey(tabId), focusLoadKey(tabId)];
   const got = await chrome.storage.session.get(keys);
   const since = got[keys[0]] || got[keys[1]] || 0;
-  if (now - since < TT.focusThresholdMs(entry)) return; // not away long enough
+  if (now - since < ms) return; // not away long enough
   focusRecent.set(tabId, now);
   await chrome.tabs.reload(tabId, { bypassCache: !!entry.hard });
 }
@@ -53,6 +70,7 @@ const focusOnTab = ({ tabId, windowId }) => focusQueued(async () => {
   seen.tabs[windowId] = tabId;
   await chrome.storage.session.set({ focusSeen: seen });
   await focusArrive(tabId);
+  focusForget();
 });
 chrome.tabs.onActivated.addListener(focusOnTab);
 

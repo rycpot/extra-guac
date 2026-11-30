@@ -363,7 +363,9 @@ dialog.ask .ask-opt + .ask-btns { margin-top: 12px; }
 .focus-top .del:hover { color: var(--error); }
 .focus-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 8px 0 0 48px; }
 .focus-opts .opt { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); }
-.focus-opts .num { flex: none; width: 64px; padding: 5px 7px; }
+.focus-defaults .opt { display: inline-flex; align-items: center; gap: 7px; }
+.focus-defaults .toggle { margin-top: 4px; }
+.focus-opts .num, .focus-defaults .num { flex: none; width: 64px; padding: 5px 7px; }
 .focus-entry.off .focus-opts, .focus-entry.expired .focus-opts, .focus-entry.off .focus-top .text { opacity: .55; }
 .hint.bad { color: var(--error); }
 

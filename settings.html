@@ -240,6 +240,10 @@
       <div class="add-row"><input type="text" class="text" id="focusNew" placeholder="address, or a pattern with *: github.com/*/pulls" spellcheck="false"><button type="button" class="btn" id="focusAdd">Add</button></div>
       <p class="hint bad" id="focusAddError" hidden></p>
     </section>
+    <section class="focus-defaults">
+      <div class="row"><span class="row-label">default: if away at least</span><span id="focusDefault" class="opt"></span></div>
+      <label class="toggle"><input type="checkbox" role="switch" id="focusForget"><span>forget pages when they're switched off or expire</span></label>
+    </section>
     <section>
       <div id="focusRows"></div>
     </section>
@@ -249,7 +253,9 @@
         counts from when the entry was switched on (empty = never); an expired entry is switched off and stays here, and
         switching it on again starts its time over. <b>If away at least</b> refreshes only when you were away from the tab
         (on another tab, window or app) that long or longer, so going back and forth between tabs doesn't keep reloading
-        it; 0 refreshes every time. A tab that's still loading isn't refreshed.</p>
+        it; 0 refreshes every time. Left empty, an entry follows the <b>default</b> above, and changes with it.
+        With <b>forget</b> on, a page switched off (here or in the tools) or expired is removed from the list instead of
+        staying in it. A tab that's still loading isn't refreshed.</p>
     </section>
   </div>
 

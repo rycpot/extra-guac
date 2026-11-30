@@ -64,8 +64,10 @@
     // place); split: domains where each subdomain is a site of its own (like github.io).
     newTab: { sites: [], also: [], split: [] },
     // Refresh on focus: entries of { id, pattern, on, hard, enabledAt, expire: { n, unit:
-    // "d" | "mo" } (n 0 = never), threshold: { n, unit: "s" | "m" } }, the time away before it refreshes. See bg-focus.js.
-    focus: { entries: [] },
+    // "d" | "mo" } (n 0 = never), threshold: { n, unit: "s" | "m", own: true } or null }, the time away
+    // before it refreshes (null: the default below). threshold: the default time away for entries
+    // without their own. forget: entries switched off or expired are removed. See bg-focus.js.
+    focus: { entries: [], threshold: { n: 1, unit: "m" }, forget: false },
     // Text from image (OCR.space, your free key): engine "2" (default, fast) or "3"
     // (slower, better on handwriting, tables and many languages; its own smaller quota).
     // plan: "free" (api.ocr.space, 1 MB per image) or "pro" (PRO / PRO PDF / Enterprise:
@@ -377,7 +379,7 @@
   // for anything ("github.com/*/pulls", "*.google.com/*"). Not counted: the scheme, a leading
   // "www.", the #part and a trailing "/"; the ?query is. Any port, unless the entry names one.
   const focusNew = (pattern) => ({ id: crypto.randomUUID(), pattern, on: true, hard: false, enabledAt: Date.now(),
-    expire: { n: 0, unit: "d" }, threshold: { n: 1, unit: "m" } });
+    expire: { n: 0, unit: "d" }, threshold: null });
   const focusNorm = (s) => s.replace(/\/(?=\?|$)/, ""); // "a.com/x/" = "a.com/x", "a.com/" = "a.com"
   function focusPattern(pattern) {
     const p = focusNorm(String(pattern || "").trim().replace(/^[a-z]+:\/\//i, "").replace(/^www\./i, "").replace(/#.*$/, ""));
@@ -407,7 +409,15 @@
     return d.getTime();
   }
   const focusState = (e, now = Date.now()) => (!e?.on ? "off" : focusExpiresAt(e) && now >= focusExpiresAt(e) ? "expired" : "on");
-  const focusThresholdMs = (e) => Math.max(0, Number(e?.threshold?.n) || 0) * (e?.threshold?.unit === "s" ? 1000 : 60000);
+  // An entry's own time away, or null when it follows the default (settings.focus.threshold).
+  // Entries saved before there was a default all got 1 min, so 1 min without "own" follows it.
+  const focusOwnThreshold = (e) => {
+    const t = e?.threshold;
+    return t && (t.own || !(Number(t.n) === 1 && t.unit !== "s")) ? t : null;
+  };
+  const focusThreshold = (e, focus) => focusOwnThreshold(e) || focus?.threshold || { n: 1, unit: "m" };
+  const focusMs = (t) => Math.max(0, Number(t?.n) || 0) * (t?.unit === "s" ? 1000 : 60000);
+  const focusThresholdMs = (e, focus) => focusMs(focusThreshold(e, focus));
 
   // Dates and times as shown everywhere: "8 Oct 2026 2:03PM" (or "8 Oct 2026" without the time).
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -431,5 +441,5 @@
   ];
   const cloudShort = (id) => BACKUP_CLOUDS.find((c) => c.id === id)?.short || "";
 
-  globalThis.TT = { when, BACKUP_CLOUDS, cloudShort, settingsTask, uploadHosts, uploadChoices, hostName, focusNew, focusPattern, focusMatches, focusAddress, focusExpiresAt, focusState, focusThresholdMs, DEFAULTS, MAX_KEYWORDS, HL_LIMITS, HL_COLORS, HL_LOOKS, hlLookRule, hlOf, hlSiteKey, PROXY_LIMITS, proxyOf, proxySite, proxyName, proxyAnyEnding, proxyLabel, proxyCovers, proxyBest, proxyDomain, proxyCountry, proxySlots, countryName, SHORTENERS, SHORTENER_LABEL, shortQuota, shortDay, keyTag, PANELS, SECTIONS, layoutOf, merge, getSettings, updateSettings, monthKey, cleanFolder, applyTheme };
+  globalThis.TT = { when, BACKUP_CLOUDS, cloudShort, settingsTask, uploadHosts, uploadChoices, hostName, focusNew, focusPattern, focusMatches, focusAddress, focusExpiresAt, focusState, focusOwnThreshold, focusThreshold, focusThresholdMs, DEFAULTS, MAX_KEYWORDS, HL_LIMITS, HL_COLORS, HL_LOOKS, hlLookRule, hlOf, hlSiteKey, PROXY_LIMITS, proxyOf, proxySite, proxyName, proxyAnyEnding, proxyLabel, proxyCovers, proxyBest, proxyDomain, proxyCountry, proxySlots, countryName, SHORTENERS, SHORTENER_LABEL, shortQuota, shortDay, keyTag, PANELS, SECTIONS, layoutOf, merge, getSettings, updateSettings, monthKey, cleanFolder, applyTheme };
 })();

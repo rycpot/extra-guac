@@ -1237,20 +1237,68 @@
       i.addEventListener("change", () => onSet(Math.max(0, Math.floor(Number(i.value) || 0))));
       return i;
     };
+    // An entry's time away: its own, or empty (the default's number as placeholder) to follow
+    // the default. Picking a unit while on the default gives it its own: the default's number.
+    const away = (e, def) => {
+      const own = TT.focusOwnThreshold(e);
+      const i = Object.assign(document.createElement("input"), { type: "number", className: "text num", min: 0, step: 1,
+        placeholder: String(Number(def.n) || 0), value: own ? String(Math.max(0, Math.floor(Number(own.n) || 0))) : "",
+        title: `Empty: the default (${Number(def.n) || 0} ${def.unit === "s" ? "sec" : "min"})` });
+      i.addEventListener("change", () => edit(e.id, (x) => ({ ...x, threshold: i.value.trim() === "" ? null
+        : { n: Math.max(0, Math.floor(Number(i.value) || 0)), unit: (TT.focusOwnThreshold(x) || def).unit === "s" ? "s" : "m", own: true } })));
+      const unit = (own || def).unit === "s" ? "s" : "m";
+      return [i, seg([["s", "sec"], ["m", "min"]], unit, (v) => edit(e.id, (x) => ({ ...x,
+        threshold: { n: Number((TT.focusOwnThreshold(x) || def).n) || 0, unit: v, own: true } })))];
+    };
     const opt = (label, ...els) => {
       const o = Object.assign(document.createElement("span"), { className: "opt" });
       o.append(Object.assign(document.createElement("span"), { textContent: label }), ...els);
       return o;
     };
 
+    // The default time away, for entries without their own.
+    const defBox = $("focusDefault"), forget = $("focusForget");
+    const setDefault = (fn) => (queue = queue.then(async () => {
+      const { focus } = await TT.getSettings();
+      return TT.updateSettings({ focus: { threshold: fn({ ...focus.threshold }) } });
+    }).catch(() => {}));
+    function renderDefault(focus) {
+      if (defBox.contains(document.activeElement) && document.activeElement.matches("input.text")) return;
+      const t = focus.threshold;
+      const n = Object.assign(document.createElement("input"), { type: "number", className: "text num", min: 0, step: 1, value: String(Number(t.n) || 0) });
+      n.setAttribute("aria-label", "Default time away");
+      n.addEventListener("change", () => { // emptied: back to the number it was
+        if (n.value.trim() === "") return void (n.value = String(Number(t.n) || 0));
+        setDefault((x) => ({ ...x, n: Math.max(0, Math.floor(Number(n.value) || 0)) }));
+      });
+      defBox.replaceChildren(n, seg([["s", "sec"], ["m", "min"]], t.unit === "s" ? "s" : "m", (v) => setDefault((x) => ({ ...x, unit: v }))));
+    }
+    // Forget: switching it on asks first when there are entries off or expired to remove.
+    forget.onchange = async () => {
+      const want = forget.checked; // (a redraw while asking sets the switch from the saved value)
+      if (want) {
+        const now = Date.now();
+        const gone = (await entries()).filter((e) => TT.focusState(e, now) !== "on").length;
+        if (gone && !(await ask(`Forget ${gone} page${gone > 1 ? "s" : ""}?`,
+          `${gone > 1 ? "They're" : "It's"} switched off or expired, and will be removed from the list. From now on, pages that are switched off or expire are removed too.`,
+          "Forget", "Cancel"))) return void (forget.checked = false);
+      }
+      forget.checked = want;
+      queue = queue.then(() => TT.updateSettings({ focus: { forget: want } })).catch(() => {});
+    };
+
     // Not rebuilt while you're typing in it (a pattern or a number); once you leave, it is.
     let pending = false;
     async function render() {
+      const { focus } = await TT.getSettings();
+      renderDefault(focus);
+      forget.checked = !!focus.forget;
       if (box.contains(document.activeElement) && document.activeElement.matches("input.text")) return void (pending = true);
       pending = false;
-      const list = await entries();
-      if (!list.length) return void (box.innerHTML = `<p class="rm-empty">Nothing yet.</p>`);
       const now = Date.now();
+      // (Forgotten ones go as soon as the background gets to them; not shown meanwhile.)
+      const list = focus.forget ? focus.entries.filter((e) => TT.focusState(e, now) === "on") : focus.entries;
+      if (!list.length) return void (box.innerHTML = `<p class="rm-empty">Nothing yet.</p>`);
       box.replaceChildren(...list.map((e) => {
         const state = TT.focusState(e, now), until = TT.focusExpiresAt(e);
         const row = Object.assign(document.createElement("div"), { className: `focus-entry ${state}` });
@@ -1278,9 +1326,7 @@
           opt("expires after",
             num(Number(e.expire?.n) || 0, "never", false, (n) => edit(e.id, (x) => ({ ...x, expire: { ...x.expire, n } }))),
             seg([["d", "days"], ["mo", "months"]], e.expire?.unit === "mo" ? "mo" : "d", (v) => edit(e.id, (x) => ({ ...x, expire: { ...x.expire, unit: v } })))),
-          opt("if away at least",
-            num(Number(e.threshold?.n) || 0, "0", true, (n) => edit(e.id, (x) => ({ ...x, threshold: { ...x.threshold, n } }))),
-            seg([["s", "sec"], ["m", "min"]], e.threshold?.unit === "s" ? "s" : "m", (v) => edit(e.id, (x) => ({ ...x, threshold: { ...x.threshold, unit: v } })))),
+          opt("if away at least", ...away(e, focus.threshold)),
         );
         row.append(top, opts);
         return row;
