@@ -41,6 +41,16 @@
   background: transparent; color: transparent; caret-color: var(--fg); }
 .stack textarea::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: transparent; }
 .stack .find-marks { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
+/* Go to the top and to the bottom, at the bottom right of the code while it's longer than the window. */
+.ends { position: absolute; right: 26px; bottom: 22px; z-index: 6; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bg); box-shadow: 0 6px 18px rgba(0,0,0,.28); overflow: hidden; }
+.ends[hidden] { display: none; }
+.ends .end { width: 36px; height: 34px; border: 0; padding: 0; background: none; color: var(--fg); display: grid; place-items: center; cursor: pointer; }
+.ends .end + .end { border-top: 1px solid var(--line); }
+.ends .end:hover:not(:disabled) { background: var(--hover); }
+.ends .end:disabled { color: var(--muted); opacity: .45; cursor: default; }
+.ends .end:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ends svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .side2 { width: 300px; flex: none; border-left: 1px solid var(--line); padding: 14px 16px; overflow-y: auto; }
 .side2 h2 { margin: 14px 0 6px; } .side2 h2:first-child { margin-top: 0; }
 .kv { display: grid; grid-template-columns: 82px 1fr; gap: 4px 10px; margin: 0; }

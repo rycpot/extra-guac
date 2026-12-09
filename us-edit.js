@@ -208,6 +208,33 @@
       if (e.key === "Escape") { e.preventDefault(); jumpInput.value = ""; ta.focus({ preventScroll: true }); }
     };
 
+    // Go to the top or the bottom in one step, caret along so typing stays there, shown while
+    // the code is longer than the window; the end it's already at is grayed out.
+    const ends = q(".ends"), toTop = q(".ends .top"), toBottom = q(".ends .bottom");
+    function showEnds() {
+      const max = box.scrollHeight - box.clientHeight;
+      ends.hidden = max <= 1;
+      toTop.disabled = box.scrollTop <= 0;
+      toBottom.disabled = box.scrollTop >= max - 1;
+    }
+    for (const [b, top] of [[toTop, true], [toBottom, false]]) {
+      b.onmousedown = (e) => e.preventDefault();
+      b.onclick = () => {
+        const at = top ? 0 : ta.value.length;
+        ta.focus({ preventScroll: true });
+        ta.setSelectionRange(at, at);
+        box.scrollTop = top ? 0 : box.scrollHeight;
+        box.scrollLeft = 0;
+        showEnds();
+      };
+    }
+    toTop.title = "Go to the top";
+    toBottom.title = "Go to the bottom";
+    box.addEventListener("scroll", showEnds, { passive: true });
+    const endsSize = new ResizeObserver(showEnds);
+    endsSize.observe(box);
+    endsSize.observe(q(".doc"));
+
     // Find and replace (find-bar.js), over the code.
     const finder = findBar({
       ta, mount: q(".code"), layer: q(".stack"), scroller: () => box,
@@ -361,7 +388,7 @@
       save,
       jump: () => { jumpInput.focus(); jumpInput.select(); },
       find: () => finder.open(),
-      dispose: () => { chrome.storage.onChanged.removeListener(onStorage); clearTimeout(hlTimer); clearTimeout(sideTimer); },
+      dispose: () => { chrome.storage.onChanged.removeListener(onStorage); endsSize.disconnect(); clearTimeout(hlTimer); clearTimeout(sideTimer); },
     };
   };
 })();
