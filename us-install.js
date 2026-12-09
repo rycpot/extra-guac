@@ -48,7 +48,7 @@
         code = await res.text();
       } catch (err) { return fail(`Couldn't download the script: ${err.message}`); }
     }
-    const meta = USM.parseMeta(code);
+    let meta = USM.parseMeta(code);
     if (!meta || !meta.name) return fail("That file isn't a userscript: it has no “// ==UserScript==” block with a @name.");
     if (!st.available) {
       $("notice").hidden = false;
@@ -58,6 +58,16 @@
     if (!old) {
       const { scripts } = await send("usList").catch(() => ({ scripts: [] }));
       old = scripts.find((s) => USM.keyOf(s.meta) === USM.keyOf(meta)) || null;
+      // Not newer than what's installed (or nothing is): GitHub may have handed back its cached
+      // copy from before the last push, so its API is asked for the file as it is now.
+      if (!old || USM.compareVersions(meta.version, old.meta.version) <= 0) {
+        const live = await USM.githubLatest(url);
+        const liveMeta = live && USM.parseMeta(live);
+        if (liveMeta?.name && USM.keyOf(liveMeta) === USM.keyOf(meta) && USM.compareVersions(liveMeta.version, meta.version) > 0) {
+          code = live;
+          meta = liveMeta;
+        }
+      }
     }
     installedId = old?.id || "";
     show(meta, old);

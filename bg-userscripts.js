@@ -306,6 +306,14 @@ async function usFetchText(url) {
   if (!res.ok) throw new Error(`${new URL(url).hostname} answered ${res.status}`);
   return res.text();
 }
+// fresh (someone is waiting on the answer): when a GitHub file doesn't come back newer than
+// `than`, it may be GitHub's cached copy, so it's read again through GitHub's API (us-meta.js).
+async function usFetchNewer(url, than, fresh) {
+  const text = await usFetchText(url);
+  if (!fresh || USM.compareVersions(USM.parseMeta(text)?.version, than) > 0) return text;
+  const live = await USM.githubLatest(url);
+  return live && USM.compareVersions(USM.parseMeta(live)?.version, USM.parseMeta(text)?.version) >= 0 ? live : text;
+}
 // The text behind a link that points at a page about the file rather than the file itself.
 const usRawUrl = (url) => url.replace(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/(.+)$/, "https://raw.githubusercontent.com/$1/$2/$3")
   .replace(/^(https:\/\/gitlab\.com\/.+?)\/-\/blob\//, "$1/-/raw/");
@@ -386,8 +394,9 @@ const usPatch = (id, patch) => usEditScripts((list) => (list.some((s) => s.id ==
 
 // Each script with an address to update from (and updates not switched off for it): a newer
 // @version is installed, unless it asks for more access and tt.us.ask is on; then it waits
-// in "pending" for an OK in settings. ids: only these (check now on one script).
-async function usCheckUpdates({ ids } = {}) {
+// in "pending" for an OK in settings. ids: only these (check now on one script). fresh: asked
+// for by a person (check now) rather than the timer, see usFetchNewer.
+async function usCheckUpdates({ ids, fresh = false } = {}) {
   const { us } = await TT.getSettings();
   const { scripts } = await usLoad();
   const out = { checked: 0, updated: [], waiting: [], failed: [] };
@@ -397,13 +406,13 @@ async function usCheckUpdates({ ids } = {}) {
     if (!/^https?:/i.test(url || "")) continue;
     out.checked++;
     try {
-      const first = await usFetchText(url);
+      const first = await usFetchNewer(url, s.meta.version, fresh);
       const head = USM.parseMeta(first);
       if (!head) throw new Error("no metadata at the update address");
       if (USM.compareVersions(head.version, s.meta.version) <= 0) { await usPatch(s.id, { checkedAt: Date.now(), checkError: "" }); continue; }
       // A .meta.js address only has the header: the script itself is beside it as .user.js.
       const from = head.downloadURL || s.meta.downloadURL || s.source || url.replace(/\.meta\.js(\?|$)/i, ".user.js$1");
-      const code = from !== url || /\.meta\.js(\?|$)/i.test(url) ? await usFetchText(from) : first;
+      const code = from !== url || /\.meta\.js(\?|$)/i.test(url) ? await usFetchNewer(from, s.meta.version, fresh) : first;
       const meta = usCheckCode(code);
       if (!/==\/UserScript==[^\n]*\n[\s\S]*\S/.test(code)) throw new Error("the update address only has the script's header");
       if (us.ask && USM.asksMore(s.meta, meta)) {
@@ -908,7 +917,7 @@ const usHandlers = {
   usToggle: ({ id, enabled }) => usPatch(id, { enabled: !!enabled }),
   usAutoUpdate: ({ id, on }) => usPatch(id, { autoUpdate: !!on }),
   usRemove: ({ id }) => usRemove(id),
-  usCheckUpdates: ({ ids }) => usCheckUpdates({ ids }),
+  usCheckUpdates: ({ ids }) => usCheckUpdates({ ids, fresh: true }),
   // The update that waited for an OK: installed (yes) or dropped.
   usPending: async ({ id, install, at }) => {
     const { scripts } = await usLoad();

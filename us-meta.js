@@ -207,5 +207,31 @@
     return out;
   }
 
-  globalThis.USM = { parseMeta, matchRegex, globRegex, urlAllowed, registration, sitesOf, GRANTS, KIND, KIND_TEXT, kindsOf, unsupported, limits, inPage, mode, compareVersions, keyOf, asksMore };
+  // GitHub serves raw files (raw.githubusercontent.com) from a cache that keeps each copy up
+  // to 5 minutes and ignores anything added to the address, so a version pushed a moment ago
+  // can still come back as the one before. GitHub's API reads the file as it is now; without a
+  // key it allows about 60 requests an hour per network, so it's only asked when a person is
+  // waiting (install page, check now) and the file didn't come back newer. Null for other
+  // addresses, and when the API refuses (rate limit, private repo, a branch with "/" in it).
+  function githubApiUrl(url) {
+    let u;
+    try { u = new URL(url); } catch { return ""; }
+    const parts = u.pathname.split("/").slice(1);
+    if (u.host === "github.com" && ["raw", "blob"].includes(parts[2])) parts.splice(2, 1);
+    else if (u.host !== "raw.githubusercontent.com") return "";
+    if (parts[2] === "refs" && ["heads", "tags"].includes(parts[3])) parts.splice(2, 2);
+    const [owner, repo, ref, ...path] = parts;
+    if (!owner || !repo || !ref || !path.length || !path.at(-1)) return "";
+    return `https://api.github.com/repos/${owner}/${repo}/contents/${path.join("/")}?ref=${ref}`;
+  }
+  async function githubLatest(url) {
+    const api = githubApiUrl(url);
+    if (!api) return null;
+    try {
+      const res = await fetch(api, { cache: "no-store", credentials: "omit", headers: { accept: "application/vnd.github.raw" } });
+      return res.ok ? await res.text() : null;
+    } catch { return null; }
+  }
+
+  globalThis.USM = { parseMeta, matchRegex, globRegex, urlAllowed, registration, sitesOf, GRANTS, KIND, KIND_TEXT, kindsOf, unsupported, limits, inPage, mode, compareVersions, keyOf, asksMore, githubApiUrl, githubLatest };
 })();
