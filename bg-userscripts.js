@@ -13,7 +13,7 @@
 // a world beside the page (Chrome's USER_SCRIPT world) with us-gm.js in front of it; those
 // functions reach back here with chrome.runtime messages.
 
-const US_INSTALL_RULE = 9300; // the .user.js redirect to the install page
+const US_INSTALL_RULE = 9300; // the .user.js redirect to the install page, up to 356 (removed)
 const US_UPDATE_ALARM = "us-updates";
 const US_INTERVALS = [0, 1, 6, 24, 168]; // hours; 0 = never
 const US_API = ["GM", "GM_info", "unsafeWindow", "GM_log", "GM_getValue", "GM_setValue", "GM_deleteValue", "GM_listValues", "GM_getValues",
@@ -213,21 +213,10 @@ async function usSyncNow() {
       catch (err) { console.error(`[userscripts] ${r.id}`, err); }
     }
   }
-  // Opening a .user.js link opens the install page instead (pages only, not Extra Guac's own
-  // update checks).
+  // Up to 356 a redirect rule sent every .user.js address to the install page before it loaded
+  // (usLookAtPage does this now, without taking over pages); it's taken away where it's left.
   const rules = await chrome.declarativeNetRequest.getDynamicRules();
-  const has = rules.some((r) => r.id === US_INSTALL_RULE);
-  if (available && us.enabled && !has) {
-    await chrome.declarativeNetRequest.updateDynamicRules({
-      addRules: [{
-        id: US_INSTALL_RULE, priority: 1,
-        action: { type: "redirect", redirect: { regexSubstitution: `${chrome.runtime.getURL("us-install.html")}#\\0` } },
-        condition: { regexFilter: "^https?://[^#?]*\\.user\\.js(\\?[^#]*)?$", resourceTypes: ["main_frame"] },
-      }],
-    });
-  } else if ((!available || !us.enabled) && has) {
-    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [US_INSTALL_RULE] });
-  }
+  if (rules.some((r) => r.id === US_INSTALL_RULE)) await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [US_INSTALL_RULE] });
   const hours = US_INTERVALS.includes(Number(us.interval)) ? Number(us.interval) : 24;
   const alarm = await chrome.alarms.get(US_UPDATE_ALARM);
   if (!hours || !scripts.length || !available) { if (alarm) await chrome.alarms.clear(US_UPDATE_ALARM); }
@@ -871,6 +860,97 @@ async function usContextRun(info, tab) {
       js: r.js, world: r.world, ...(r.worldId ? { worldId: r.worldId } : {}),
     });
   }
+}
+
+// ---- Opening a .user.js address ----
+
+// Nothing is redirected: every page loads just as it would without Extra Guac, and only once
+// it's there is it looked at. When it turns out to be the script file itself (shown as plain
+// text), the install page opens as the tab's next page, so Back and cancel come back to the
+// file, which isn't taken over again when it's come back to. A code host's view of the file
+// (GitHub, GitLab) gets a small install bar instead, and any other page whose address ends in
+// .user.js (a file's history or blame, a site's own page) is left alone.
+const US_FILE_URL = /^https?:\/\/[^#?]*\.user\.js(?:[?#]|$)/i;
+const US_FILE_TYPE = /^(?:text\/plain|(?:text|application)\/(?:x-)?(?:java|ecma)script)$/i;
+const US_VIEW_URL = /^https:\/\/(?:github\.com\/[^/#?]+\/[^/#?]+\/blob|gitlab\.com\/[^#?]+?\/-\/blob)\/[^#?]*\.user\.js(?:[?#]|$)/i;
+const usInstallUrl = (url) => `${chrome.runtime.getURL("us-install.html")}#${url.replace(/#.*/, "")}`;
+
+async function usCatching() {
+  const { us } = await TT.getSettings();
+  return !!us?.enabled && await usAvailable();
+}
+
+// A page has loaded (its DOM is there) in a tab's top frame.
+async function usLookAtPage({ tabId, frameId, url, documentLifecycle }) {
+  if (frameId !== 0 || (documentLifecycle && documentLifecycle !== "active") || !US_FILE_URL.test(url) || !(await usCatching())) return;
+  let page;
+  try {
+    [{ result: page }] = await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] },
+      func: () => ({ type: document.contentType, url: location.href, how: performance.getEntriesByType("navigation")[0]?.type || "" }),
+    });
+  } catch { return; } // a page Extra Guac can't reach (the Web Store, an error page)
+  if (!page || page.url.replace(/#.*/, "") !== url.replace(/#.*/, "")) return; // already somewhere else
+  if (US_VIEW_URL.test(url) && /html/i.test(page.type)) return usShowBar(tabId, url);
+  // The file itself: not when come back to with Back or Forward (cancel on the install page).
+  if (!US_FILE_TYPE.test(page.type) || page.how === "back_forward") return;
+  await chrome.tabs.update(tabId, { url: usInstallUrl(url) }).catch(() => {});
+}
+
+// A code host's page switched to another address without loading (GitHub's file list to a file).
+async function usLookAtSwitch({ tabId, frameId, url, documentLifecycle }) {
+  if (frameId === 0 && (!documentLifecycle || documentLifecycle === "active") && US_VIEW_URL.test(url) && (await usCatching())) usShowBar(tabId, url);
+}
+
+function usShowBar(tabId, url) {
+  return chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: usBar, args: [url, usInstallUrl(url)] }).catch(() => {});
+}
+
+// Runs in the page (Extra Guac's own world there): a bar at the bottom right offering to install
+// the script the page shows. It goes away by itself when the page moves to another address, and
+// for this page when closed with ×.
+function usBar(url, installUrl) {
+  const KEY = Symbol.for("extra-guac:us-bar");
+  const old = window[KEY];
+  if (old?.url === url) return;
+  old?.remove();
+  const CLOSED = `eg-us-bar-closed:${url}`;
+  try { if (sessionStorage.getItem(CLOSED)) return; } catch {}
+  const host = document.createElement("div");
+  host.style.cssText = "all:initial;position:fixed;z-index:2147483647;right:16px;bottom:16px;";
+  const root = host.attachShadow({ mode: "closed" });
+  root.innerHTML = `
+    <style>
+      .bar { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; border-radius: 12px;
+        background: rgb(22,22,22); color: #fff; font: 500 12.5px/1.35 system-ui, sans-serif;
+        box-shadow: 0 8px 28px rgba(0,0,0,.45); outline: 1px solid rgba(255,255,255,.28); outline-offset: -1px; }
+      .text span { color: rgba(255,255,255,.6); font-weight: 400; }
+      button { all: unset; height: 28px; display: grid; place-items: center; border-radius: 8px; cursor: pointer; }
+      .go { padding: 0 12px; background: #0a84ff; color: #fff; font-weight: 600; }
+      .go:hover { background: #2b95ff; }
+      .x { width: 28px; color: rgba(255,255,255,.6); font-size: 16px; }
+      .x:hover { background: rgba(255,255,255,.12); color: #fff; }
+      button:focus-visible { outline: 2px solid #0a84ff; outline-offset: 1px; }
+    </style>
+    <div class="bar" role="region" aria-label="Extra Guac">
+      <div class="text">Userscript found <span>· Extra Guac</span></div>
+      <button type="button" class="go">Install</button>
+      <button type="button" class="x" title="Close" aria-label="Close">×</button>
+    </div>`;
+  const remove = () => { clearInterval(timer); host.remove(); if (window[KEY] === bar) delete window[KEY]; };
+  const bar = { url, remove };
+  root.querySelector(".go").onclick = () => location.assign(installUrl);
+  root.querySelector(".x").onclick = () => { try { sessionStorage.setItem(CLOSED, "1"); } catch {} remove(); };
+  // Sites like GitHub change pages without loading one, so the bar watches the address itself.
+  const timer = setInterval(() => { if (location.href.replace(/#.*/, "") !== url.replace(/#.*/, "")) remove(); }, 400);
+  window[KEY] = bar;
+  document.documentElement.append(host);
+}
+
+{
+  const filter = { url: [{ urlMatches: "(?i)^https?://[^#?]*\\.user\\.js([?#]|$)" }] };
+  chrome.webNavigation.onDOMContentLoaded.addListener((d) => { usLookAtPage(d).catch(() => {}); }, filter);
+  chrome.webNavigation.onHistoryStateUpdated.addListener((d) => { usLookAtSwitch(d).catch(() => {}); }, filter);
 }
 
 // ---- From the popup, settings, editor and install page ----

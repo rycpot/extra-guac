@@ -1,4 +1,4 @@
-// Install page: opening a .user.js link comes here (bg-userscripts.js redirects it), with the
+// Install page: opening a .user.js file comes here (bg-userscripts.js usLookAtPage), with the
 // address after "#". It shows what the script is, where it runs and what it asks for, and
 // installs it on a click. "#pending=<id>" shows an update that waits for an OK instead.
 (() => {
