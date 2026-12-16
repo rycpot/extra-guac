@@ -920,14 +920,16 @@ function usShowBar(tabId, url) {
 
 // Runs in the page (Extra Guac's own world there): a bar at the bottom right offering to install
 // the script the page shows. It goes away by itself when the page moves to another address, and
-// for this page when closed with ×.
-function usBar(url, installUrl) {
+// for this page when closed with ×. With a download id (dl), it's about a .user.js the page just
+// started downloading, held paused: Install or Download file decides (usDownloadPick).
+function usBar(url, installUrl, dl = null) {
   const KEY = Symbol.for("extra-guac:us-bar");
   const old = window[KEY];
-  if (old?.url === url) return;
+  if (old?.url === url && old.dl === dl) return;
   old?.remove();
   const CLOSED = `eg-us-bar-closed:${url}`;
-  try { if (sessionStorage.getItem(CLOSED)) return; } catch {}
+  try { if (dl === null && sessionStorage.getItem(CLOSED)) return; } catch {}
+  const here = location.href.replace(/#.*/, "");
   const host = document.createElement("div");
   host.style.cssText = "all:initial;position:fixed;z-index:2147483647;right:16px;bottom:16px;";
   const root = host.attachShadow({ mode: "closed" });
@@ -940,24 +942,97 @@ function usBar(url, installUrl) {
       button { all: unset; height: 28px; display: grid; place-items: center; border-radius: 8px; cursor: pointer; }
       .go { padding: 0 12px; background: #0a84ff; color: #fff; font-weight: 600; }
       .go:hover { background: #2b95ff; }
+      .dl { padding: 0 10px; color: rgba(255,255,255,.85); }
+      .dl:hover { background: rgba(255,255,255,.12); color: #fff; }
       .x { width: 28px; color: rgba(255,255,255,.6); font-size: 16px; }
       .x:hover { background: rgba(255,255,255,.12); color: #fff; }
       button:focus-visible { outline: 2px solid #0a84ff; outline-offset: 1px; }
+      [hidden] { display: none; }
     </style>
     <div class="bar" role="region" aria-label="Extra Guac">
-      <div class="text">Userscript found <span>· Extra Guac</span></div>
+      <div class="text"></div>
+      <button type="button" class="dl" hidden>Download file</button>
       <button type="button" class="go">Install</button>
       <button type="button" class="x" title="Close" aria-label="Close">×</button>
     </div>`;
+  const text = root.querySelector(".text");
+  text.append(dl === null ? "Userscript found " : "Userscript download ");
+  text.append(Object.assign(document.createElement("span"), { textContent: "· Extra Guac" }));
   const remove = () => { clearInterval(timer); host.remove(); if (window[KEY] === bar) delete window[KEY]; };
-  const bar = { url, remove };
-  root.querySelector(".go").onclick = () => location.assign(installUrl);
-  root.querySelector(".x").onclick = () => { try { sessionStorage.setItem(CLOSED, "1"); } catch {} remove(); };
+  const bar = { url, dl, remove };
+  const pick = (install) => chrome.runtime.sendMessage({ type: "usDownloadPick", id: dl, install })
+    .then((r) => { remove(); if (install && r?.ok) location.assign(installUrl); }, remove);
+  if (dl === null) {
+    root.querySelector(".go").onclick = () => location.assign(installUrl);
+    root.querySelector(".x").onclick = () => { try { sessionStorage.setItem(CLOSED, "1"); } catch {} remove(); };
+  } else {
+    root.querySelector(".x").hidden = true;
+    root.querySelector(".dl").hidden = false;
+    root.querySelector(".dl").onclick = () => pick(false);
+    root.querySelector(".go").onclick = () => pick(true);
+  }
   // Sites like GitHub change pages without loading one, so the bar watches the address itself.
-  const timer = setInterval(() => { if (location.href.replace(/#.*/, "") !== url.replace(/#.*/, "")) remove(); }, 400);
+  const timer = setInterval(() => { if (location.href.replace(/#.*/, "") !== here) remove(); }, 400);
   window[KEY] = bar;
   document.documentElement.append(host);
 }
+
+// A .user.js address that Chrome is about to save as a download (a site sending it as a file,
+// like Greasy Fork's install button) is held paused, before Chrome names the file, and the page
+// that started it gets the bar asking: Install (the download is dropped and the install page
+// opens) or Download file (it carries on). With no page to ask on, the install page opens in a
+// tab of its own, which can still download the file. Extra Guac's own downloads (and other
+// extensions') go through untouched.
+function usCatchDownload(item, suggest) {
+  const url = item.finalUrl || item.url;
+  if (item.byExtensionId || !US_FILE_URL.test(url || "")) return;
+  (async () => {
+    let held = false;
+    try {
+      if (await usCatching()) {
+        await chrome.downloads.pause(item.id);
+        held = true;
+      }
+    } catch {}
+    suggest();
+    if (held) await usAskDownload(item.id, url).catch(() => chrome.downloads.resume(item.id).catch(() => {}));
+  })();
+  return true;
+}
+
+async function usAskDownload(id, url) {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  if (tab && /^https?:/i.test(tab.url || "")) {
+    const { usDlWait = {} } = await chrome.storage.session.get("usDlWait");
+    await chrome.storage.session.set({ usDlWait: { ...usDlWait, [id]: { url, tabId: tab.id } } });
+    const shown = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func: usBar, args: [url, usInstallUrl(url), id] })
+      .then(() => true, () => false);
+    if (shown) return;
+  }
+  await chrome.downloads.cancel(id).catch(() => {});
+  chrome.downloads.erase({ id }).catch(() => {});
+  await chrome.tabs.create({ url: usInstallUrl(url), ...(tab ? { windowId: tab.windowId, index: tab.index + 1, openerTabId: tab.id } : {}) })
+    .catch(() => chrome.tabs.create({ url: usInstallUrl(url) })); // not in a private window
+}
+
+// The bar's answer: Install drops the held download, Download file lets it carry on.
+async function usDownloadPick({ id, install }, sender) {
+  const { usDlWait = {} } = await chrome.storage.session.get("usDlWait");
+  const wait = usDlWait[id];
+  if (!wait || wait.tabId !== sender.tab?.id) throw new Error("That download isn't waiting any more.");
+  const { [id]: _, ...rest } = usDlWait;
+  await chrome.storage.session.set({ usDlWait: rest });
+  if (install) {
+    // A small file can already be all there (finished while held): then it's taken away again.
+    const [item] = await chrome.downloads.search({ id });
+    if (item?.state === "complete") await chrome.downloads.removeFile(id).catch(() => {});
+    else await chrome.downloads.cancel(id).catch(() => {});
+    chrome.downloads.erase({ id }).catch(() => {});
+  } else {
+    await chrome.downloads.resume(id);
+  }
+}
+chrome.downloads.onDeterminingFilename.addListener(usCatchDownload);
 
 {
   const userJs = { url: [{ urlMatches: "(?i)^https?://[^#?]*\\.user\\.js([?#]|$)" }] };
@@ -985,6 +1060,7 @@ async function usOpenPage(hash = "") {
 }
 
 const usHandlers = {
+  usDownloadPick: (msg, sender) => usDownloadPick(msg, sender),
   usOpen: ({ hash }) => usOpenPage(typeof hash === "string" ? hash : ""),
   usState: () => usState(),
   usSync: async () => { await usSync(); return usState(); },

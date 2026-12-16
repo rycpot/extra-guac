@@ -70,6 +70,7 @@
       }
     }
     installedId = old?.id || "";
+    $("download").hidden = !!pendingId;
     show(meta, old);
   }
 
@@ -162,6 +163,18 @@
     } catch (err) {
       $("note").textContent = err.message;
       $("install").disabled = false;
+    }
+  };
+  // The file as a download instead (Extra Guac's own downloads aren't caught by usCatchDownload).
+  $("download").onclick = async () => {
+    $("download").disabled = true;
+    try {
+      await chrome.downloads.download({ url });
+      $("note").textContent = "Downloading the file to your Downloads folder.";
+      $("cancel").textContent = "close";
+    } catch (err) {
+      $("note").textContent = err.message;
+      $("download").disabled = false;
     }
   };
   $("cancel").onclick = () => (history.length > 1 ? history.back() : window.close());
