@@ -862,14 +862,16 @@ async function usContextRun(info, tab) {
   }
 }
 
-// ---- Opening a .user.js address ----
+// ---- Opening a .user.js (or .js) address ----
 
 // Nothing is redirected: every page loads just as it would without Extra Guac, and only once
 // it's there is it looked at. When it turns out to be the script file itself (shown as plain
 // text), the install page opens as the tab's next page, so Back and cancel come back to the
 // file, which isn't taken over again when it's come back to. A code host's view of the file
 // (GitHub, GitLab) gets a small install bar instead, and any other page whose address ends in
-// .user.js (a file's history or blame, a site's own page) is left alone.
+// .user.js (a file's history or blame, a site's own page) is left alone. A file whose address
+// ends in plain .js gets the install bar, and only when it starts with a userscript header.
+const US_JS_URL = /^https?:\/\/[^#?]*\.js(?:[?#]|$)/i;
 const US_FILE_URL = /^https?:\/\/[^#?]*\.user\.js(?:[?#]|$)/i;
 const US_FILE_TYPE = /^(?:text\/plain|(?:text|application)\/(?:x-)?(?:java|ecma)script)$/i;
 const US_VIEW_URL = /^https:\/\/(?:github\.com\/[^/#?]+\/[^/#?]+\/blob|gitlab\.com\/[^#?]+?\/-\/blob)\/[^#?]*\.user\.js(?:[?#]|$)/i;
@@ -882,15 +884,25 @@ async function usCatching() {
 
 // A page has loaded (its DOM is there) in a tab's top frame.
 async function usLookAtPage({ tabId, frameId, url, documentLifecycle }) {
-  if (frameId !== 0 || (documentLifecycle && documentLifecycle !== "active") || !US_FILE_URL.test(url) || !(await usCatching())) return;
+  if (frameId !== 0 || (documentLifecycle && documentLifecycle !== "active") || !US_JS_URL.test(url) || !(await usCatching())) return;
+  const userJs = US_FILE_URL.test(url);
   let page;
   try {
     [{ result: page }] = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
-      func: () => ({ type: document.contentType, url: location.href, how: performance.getEntriesByType("navigation")[0]?.type || "" }),
+      func: (userJs) => ({
+        type: document.contentType, url: location.href, how: performance.getEntriesByType("navigation")[0]?.type || "",
+        // A plain .js file's beginning, where a userscript header would be.
+        head: userJs || /html|xml/i.test(document.contentType) ? "" : (document.body?.textContent || "").slice(0, 20000),
+      }),
+      args: [userJs],
     });
   } catch { return; } // a page Extra Guac can't reach (the Web Store, an error page)
   if (!page || page.url.replace(/#.*/, "") !== url.replace(/#.*/, "")) return; // already somewhere else
+  if (!userJs) {
+    if (US_FILE_TYPE.test(page.type) && USM.parseMeta(page.head)?.name) await usShowBar(tabId, url);
+    return;
+  }
   if (US_VIEW_URL.test(url) && /html/i.test(page.type)) return usShowBar(tabId, url);
   // The file itself: not when come back to with Back or Forward (cancel on the install page).
   if (!US_FILE_TYPE.test(page.type) || page.how === "back_forward") return;
@@ -948,9 +960,10 @@ function usBar(url, installUrl) {
 }
 
 {
-  const filter = { url: [{ urlMatches: "(?i)^https?://[^#?]*\\.user\\.js([?#]|$)" }] };
-  chrome.webNavigation.onDOMContentLoaded.addListener((d) => { usLookAtPage(d).catch(() => {}); }, filter);
-  chrome.webNavigation.onHistoryStateUpdated.addListener((d) => { usLookAtSwitch(d).catch(() => {}); }, filter);
+  const userJs = { url: [{ urlMatches: "(?i)^https?://[^#?]*\\.user\\.js([?#]|$)" }] };
+  chrome.webNavigation.onDOMContentLoaded.addListener((d) => { usLookAtPage(d).catch(() => {}); },
+    { url: [{ urlMatches: "(?i)^https?://[^#?]*\\.js([?#]|$)" }] });
+  chrome.webNavigation.onHistoryStateUpdated.addListener((d) => { usLookAtSwitch(d).catch(() => {}); }, userJs);
 }
 
 // ---- From the popup, settings, editor and install page ----
